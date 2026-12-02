@@ -34,6 +34,7 @@ pub struct Tracker {
     fetch_dur: i64,
     fetch_tries: u8,
     fetch_at: Option<Instant>,
+    changed_at: Option<Instant>,
 }
 
 impl Tracker {
@@ -85,6 +86,7 @@ impl Tracker {
             self.fetch_tries = 0;
             self.fetch_dur = i64::MIN;
             self.fetch_at = None;
+            self.changed_at = Some(Instant::now());
         }
         // Lirik kosong -> coba lagi (maks 5x) kalau durasi lagu berubah (SMTC/MPRIS sering
         // masih melaporkan durasi lagu sebelumnya tepat saat lagu ganti) atau setelah jeda 8 dtk (gagal jaringan).
@@ -92,12 +94,15 @@ impl Tracker {
         let due = self.fetch_tries == 0
             || (t.dur_ms - self.fetch_dur).abs() > 2000
             || self.fetch_at.is_some_and(|x| x.elapsed() > Duration::from_secs(8));
-        if empty && self.fetch_tries < 5 && due && !self.inflight.swap(true, Ordering::AcqRel) {
+        // durasi 0 = belum diketahui; tunggu maks 3 dtk supaya pencarian tidak salah pilih versi lagu
+        let dur_known = t.dur_ms > 0 || self.changed_at.is_some_and(|x| x.elapsed() > Duration::from_secs(3));
+        if empty && dur_known && self.fetch_tries < 5 && due && !self.inflight.swap(true, Ordering::AcqRel) {
             self.fetch_tries += 1;
             self.fetch_dur = t.dur_ms;
             self.fetch_at = Some(Instant::now());
             let (st, busy, title, artist, end) = (state.clone(), self.inflight.clone(), t.title.clone(), t.artist.clone(), t.dur_ms);
             thread::spawn(move || {
+                let _guard = ResetOnDrop(busy);
                 let lyrics = fetch_lyrics(&artist, &title, end / 1000).unwrap_or_default();
                 {
                     let mut s = st.lock().unwrap();
@@ -106,9 +111,17 @@ impl Tracker {
                         s.lyrics = lyrics;
                     }
                 }
-                busy.store(false, Ordering::Release);
             });
         }
+    }
+}
+
+/// Mereset flag `inflight` saat thread selesai, termasuk kalau panic.
+struct ResetOnDrop(Arc<AtomicBool>);
+
+impl Drop for ResetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -116,7 +129,9 @@ impl Tracker {
 fn fetch_lyrics(artist: &str, title: &str, dur_s: i64) -> Option<Vec<(i64, String)>> {
     let (artist, title) = clean_meta(artist, title);
     // 1) cocok persis (artist + judul + durasi)
-    let exact = ureq::get("https://lrclib.net/api/get")
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
+    let exact = agent
+        .get("https://lrclib.net/api/get")
         .query("artist_name", &artist)
         .query("track_name", &title)
         .query("duration", dur_s.to_string())
@@ -129,7 +144,8 @@ fn fetch_lyrics(artist: &str, title: &str, dur_s: i64) -> Option<Vec<(i64, Strin
         return Some(parse_lrc(&lrc));
     }
     // 2) fallback: pencarian bebas, pilih hasil ber-syncedLyrics dengan durasi terdekat
-    let body = ureq::get("https://lrclib.net/api/search")
+    let body = agent
+        .get("https://lrclib.net/api/search")
         .query("q", format!("{artist} {title}"))
         .call()
         .ok()?

@@ -8,7 +8,7 @@ const FINAL: [&str; 28] = [
 ];
 
 fn is_kana(c: char) -> bool {
-    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}')
+    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30F6}' | '\u{30FC}')
 }
 
 fn is_hangul(c: char) -> bool {
@@ -45,6 +45,7 @@ pub fn romanize(text: &str) -> String {
                 continue;
             }
             if c == 'ー' {
+                geminate = false;
                 if let Some(v) = out.chars().last().filter(|v| "aiueo".contains(*v)) {
                     out.push(v);
                 }
@@ -109,7 +110,7 @@ fn digraph(base: char, small: char) -> Option<String> {
     let row = match base {
         'き' => ["ky", "k"], 'ぎ' => ["gy", "g"], 'し' => ["sh", "sh"], 'じ' => ["j", "j"], 'ち' => ["ch", "ch"],
         'に' => ["ny", "n"], 'ひ' => ["hy", "h"], 'び' => ["by", "b"], 'ぴ' => ["py", "p"], 'み' => ["my", "m"],
-        'り' => ["ry", "r"], 'ふ' => ["f", "f"], 'て' => ["t", "t"], 'で' => ["d", "d"], 'う' => ["w", "w"],
+        'り' => ["ry", "r"], 'ふ' => ["f", "f"], 'て' => ["ty", "t"], 'で' => ["dy", "d"], 'う' => ["w", "w"],
         'い' => ["y", "y"], 'ゔ' => ["v", "v"],
         _ => return None,
     };
@@ -143,6 +144,7 @@ mod tests {
         assert_eq!(romanize("きょう がっこう"), "kyou gakkou");
         assert_eq!(romanize("ラーメン"), "raamen");
         assert_eq!(romanize("しゃしん ちゃ"), "shashin cha");
+        assert_eq!(romanize("でゅ てぃ"), "dyu ti");
         assert_eq!(romanize("hello"), "");
     }
 }
