@@ -1486,6 +1486,11 @@ impl App {
                 let _ = self.tx.send(Cmd::Next);
             } else if inside(p, lay::l_popout(x0, w)) {
                 self.want_pip = !self.want_pip;
+                if self.want_pip {
+                    // lirik pindah ke popup; notch kembali ke mode biasa supaya tetap bisa dipakai
+                    self.lyrics_inline = false;
+                    self.mark_dirty();
+                }
             } else if self.shared.lock().unwrap().roman.iter().any(|r| !r.is_empty()) && inside(p, grow(lay::l_roman(x0, w), 3.0, 4.0)) {
                 self.roman = !self.roman;
                 self.mark_dirty();

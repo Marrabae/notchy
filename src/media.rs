@@ -1,6 +1,13 @@
 //! Logika media yang dipakai semua platform: sinkronisasi ke state, artwork (tint/aksen), lirik lrclib.
 use crate::state::State;
-use std::{sync::Arc, thread, time::Instant};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use tiny_skia::Pixmap;
 
 /// Sisi artwork (px).
@@ -22,6 +29,11 @@ pub type Art = (Pixmap, [u8; 3], [u8; 3]);
 pub struct Tracker {
     last_key: String,
     art_tries: u8,
+    /// pengambilan lirik: sedang jalan, durasi yang dipakai, jumlah percobaan, waktu percobaan terakhir
+    inflight: Arc<AtomicBool>,
+    fetch_dur: i64,
+    fetch_tries: u8,
+    fetch_at: Option<Instant>,
 }
 
 impl Tracker {
@@ -70,14 +82,31 @@ impl Tracker {
         }
         if changed {
             self.last_key = key;
-            let (st, title, artist, end) = (state.clone(), t.title.clone(), t.artist.clone(), t.dur_ms);
+            self.fetch_tries = 0;
+            self.fetch_dur = i64::MIN;
+            self.fetch_at = None;
+        }
+        // Lirik kosong -> coba lagi (maks 5x) kalau durasi lagu berubah (SMTC/MPRIS sering
+        // masih melaporkan durasi lagu sebelumnya tepat saat lagu ganti) atau setelah jeda 8 dtk (gagal jaringan).
+        let empty = state.lock().unwrap().lyrics.is_empty();
+        let due = self.fetch_tries == 0
+            || (t.dur_ms - self.fetch_dur).abs() > 2000
+            || self.fetch_at.is_some_and(|x| x.elapsed() > Duration::from_secs(8));
+        if empty && self.fetch_tries < 5 && due && !self.inflight.swap(true, Ordering::AcqRel) {
+            self.fetch_tries += 1;
+            self.fetch_dur = t.dur_ms;
+            self.fetch_at = Some(Instant::now());
+            let (st, busy, title, artist, end) = (state.clone(), self.inflight.clone(), t.title.clone(), t.artist.clone(), t.dur_ms);
             thread::spawn(move || {
                 let lyrics = fetch_lyrics(&artist, &title, end / 1000).unwrap_or_default();
-                let mut s = st.lock().unwrap();
-                if s.title == title && s.artist == artist {
-                    s.roman = lyrics.iter().map(|l| crate::roman::romanize(&l.1)).collect();
-                    s.lyrics = lyrics;
+                {
+                    let mut s = st.lock().unwrap();
+                    if s.title == title && s.artist == artist {
+                        s.roman = lyrics.iter().map(|l| crate::roman::romanize(&l.1)).collect();
+                        s.lyrics = lyrics;
+                    }
                 }
+                busy.store(false, Ordering::Release);
             });
         }
     }
