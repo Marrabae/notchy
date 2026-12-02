@@ -4,6 +4,7 @@ mod clip;
 mod gfx;
 mod media;
 mod platform;
+mod roman;
 mod state;
 mod sys;
 mod timer;
@@ -166,6 +167,10 @@ mod lay {
     }
     pub fn l_popout(x0: f32, w: f32) -> Rect {
         (x0 + w - 34.0, 6.0, 22.0, 20.0)
+    }
+    /// tombol toggle romanisasi (kiri tombol pop-out)
+    pub fn l_roman(x0: f32, w: f32) -> Rect {
+        (x0 + w - 62.0, 6.0, 24.0, 20.0)
     }
 }
 
@@ -562,6 +567,10 @@ struct ListStyle {
     centered: bool,
 }
 
+/// Baris romanisasi: penanda awal string, dan skala font relatif ke baris lirik.
+const ROMAN_MARK: char = '\x01';
+const ROMAN_K: f32 = 0.78;
+
 /// Area klik baris lirik -> timestamp (ms).
 type LyricHits = Vec<(Rect, i64)>;
 
@@ -574,7 +583,11 @@ fn draw_lyric_list(ctx: &mut Ctx, snap: &Snap, st: &ListStyle, sc: &mut LyricScr
         let t = if i < 0 { "…" } else { snap.all.get(i as usize).map(|s| s.as_str()).unwrap_or("") };
         let t = if t.trim().is_empty() { "…" } else { t };
         let (f, px) = if active { (bold, st.cpx) } else { (reg, st.opx) };
-        f.wrap(t, px * s, st.w * s)
+        let mut v = (*f.wrap(t, px * s, st.w * s)).clone();
+        if let Some(r) = (i >= 0).then(|| snap.roman.get(i as usize)).flatten().filter(|r| !r.is_empty()) {
+            v.extend(reg.wrap(r, px * ROMAN_K * s, st.w * s).iter().map(|l| format!("{ROMAN_MARK}{l}")));
+        }
+        std::rc::Rc::new(v)
     };
     let bh = |n: usize, px: f32| n as f32 * px * 1.3;
 
@@ -602,7 +615,14 @@ fn draw_lyric_list(ctx: &mut Ctx, snap: &Snap, st: &ListStyle, sc: &mut LyricScr
             if y >= st.top - 1.0 && y + px * 1.15 <= st.bottom + 1.0 {
                 let f = if active { 1.0 } else { (1.0 - (y - anchor).abs() / (area * 0.9)).clamp(0.25, 1.0) };
                 let col = fade(c, f * a);
-                if st.centered {
+                if let Some(rl) = l.strip_prefix(ROMAN_MARK) {
+                    let rc = fade([160, 160, 170, 255], f * a * 0.9);
+                    if st.centered {
+                        center(ctx, rl, st.x + st.w / 2.0, y, px * ROMAN_K, rc, st.w, false);
+                    } else {
+                        ctx.text(rl, st.x, y, px * ROMAN_K, rc, st.w);
+                    }
+                } else if st.centered {
                     center(ctx, l, st.x + st.w / 2.0, y, px, col, st.w, active);
                 } else if active {
                     ctx.text_b(l, st.x, y, px, col, st.w);
@@ -674,6 +694,9 @@ struct Snap {
     dur: i64,
     has_lyrics: bool,
     all: Vec<String>,
+    /// romanisasi per baris; kosong bila toggle mati
+    roman: Vec<String>,
+    has_roman: bool,
     times: Vec<i64>,
     idx: isize,
     activity: Option<String>,
@@ -694,7 +717,7 @@ struct Snap {
 }
 
 impl Snap {
-    fn take(s: &Shared) -> Self {
+    fn take(s: &Shared, roman_on: bool) -> Self {
         Snap {
             title: s.title.clone(),
             artist: s.artist.clone(),
@@ -703,6 +726,8 @@ impl Snap {
             dur: s.dur_ms,
             has_lyrics: !s.lyrics.is_empty(),
             all: s.lyrics.iter().map(|l| l.1.clone()).collect(),
+            has_roman: s.roman.iter().any(|r| !r.is_empty()),
+            roman: if roman_on { s.roman.clone() } else { Vec::new() },
             times: s.lyrics.iter().map(|l| l.0).collect(),
             idx: s.lyric_index().map(|i| i as isize).unwrap_or(-1),
             activity: s
@@ -771,6 +796,8 @@ struct App {
     pip: Option<Win>,
     page: Page,
     lyrics_inline: bool,
+    /// tampilkan romanisasi (Hangul/kana) di bawah baris lirik
+    roman: bool,
     /// mode peek: saat idle notch hanya tab 10px (hover untuk membuka)
     peek: bool,
     /// terakhir notch dipakai (hover/klik/notifikasi); peek baru aktif setelah idle `peek_delay`
@@ -1465,6 +1492,9 @@ impl App {
                 let _ = self.tx.send(Cmd::Next);
             } else if inside(p, lay::l_popout(x0, w)) {
                 self.want_pip = !self.want_pip;
+            } else if self.shared.lock().unwrap().roman.iter().any(|r| !r.is_empty()) && inside(p, grow(lay::l_roman(x0, w), 3.0, 4.0)) {
+                self.roman = !self.roman;
+                self.mark_dirty();
             } else if let Some(&(_, ms)) = self.inline_hits.iter().find(|(r, _)| inside(p, *r)) {
                 self.seek_to(ms);
             }
@@ -1779,7 +1809,7 @@ impl App {
         if let Some((x, y)) = self.pip_pos {
             out += &format!("pip_x={x}\npip_y={y}\n");
         }
-        out += &format!("lyrics={}\npeek={}\n", self.lyrics_inline as u8, self.peek as u8);
+        out += &format!("lyrics={}\npeek={}\nroman={}\n", self.lyrics_inline as u8, self.peek as u8, self.roman as u8);
         let p_ = &self.pomo;
         out += &format!("pomo_work={}\npomo_break={}\npomo_long={}\npomo_every={}\n", p_.work, p_.brk, p_.long, p_.every);
         let _ = std::fs::write(p, out);
@@ -2139,6 +2169,11 @@ fn draw_inline(ctx: &mut Ctx, snap: &Snap, x0: f32, w: f32, h: f32, a: f32, want
     // pemisah + panel lirik
     ctx.rrect(x0 + lay::L_SPLIT, 14.0, 1.0, h - 28.0, 0.5, fade([80, 80, 88, 255], a));
     icon_popout(ctx, lay::l_popout(x0, w), want_pip, a);
+    if snap.has_roman {
+        let (rx, ry, _, _) = lay::l_roman(x0, w);
+        let on = !snap.roman.is_empty();
+        ctx.text_b("Aa", rx + 2.0, ry + 3.0, 12.0, fade(if on { ACCENT } else { GRAY }, a), 24.0);
+    }
     let lx = x0 + lay::L_SPLIT + 18.0;
     let lw = x0 + w - 40.0 - lx;
     if !snap.has_lyrics {
@@ -2265,7 +2300,7 @@ impl ApplicationHandler for App {
                 _ => {}
             },
             WindowEvent::RedrawRequested => {
-                let mut snap = Snap::take(&self.shared.lock().unwrap());
+                let mut snap = Snap::take(&self.shared.lock().unwrap(), self.roman);
                 if let Some(f) = self.seek {
                     snap.pos = (f as f64 * snap.dur as f64) as i64;
                 }
@@ -2319,7 +2354,7 @@ impl ApplicationHandler for App {
             self.shared.lock().unwrap().flash(msg);
             platform::beep();
         }
-        let snap = Snap::take(&self.shared.lock().unwrap());
+        let snap = Snap::take(&self.shared.lock().unwrap(), self.roman);
         // dipakai = sedang expanded atau ada notifikasi -> hitung ulang jeda idle peek
         if self.expanded() || snap.activity.is_some() {
             self.last_use = Instant::now();
@@ -2342,7 +2377,7 @@ impl ApplicationHandler for App {
         let mut hs = DefaultHasher::new();
         (&snap.title, &snap.artist, snap.playing, snap.pos / 1000, snap.idx, &snap.activity, &snap.shelf).hash(&mut hs);
         (snap.battery, (snap.volume * 100.0) as i32, snap.has_lyrics, snap.art.as_ref().map(|a| Arc::as_ptr(a) as usize)).hash(&mut hs);
-        (self.hover, self.file_hover, self.want_pip, self.pip.is_some(), self.page, self.lyrics_inline, self.peek, self.peeking(&snap)).hash(&mut hs);
+        (self.hover, self.file_hover, self.want_pip, self.pip.is_some(), self.page, self.lyrics_inline, self.roman, self.peek, self.peeking(&snap)).hash(&mut hs);
         ((self.pip_font * 10.0) as i32, self.pip_size.0 as i32, self.pip_size.1 as i32, local_time().1).hash(&mut hs);
         (snap.clips.len(), snap.clips_rev, self.scroll, &self.editing, self.todos.items.len()).hash(&mut hs);
         (self.pomo.left().as_secs(), self.pomo.running(), self.pomo.phase).hash(&mut hs);
@@ -2432,12 +2467,13 @@ struct Cfg {
     pip_pos: Option<(i32, i32)>,
     lyrics: bool,
     peek: bool,
+    roman: bool,
     pomo: (u32, u32, u32, u32),
 }
 
 /// Format baris `key=value`. Format lama "w h font x y" tetap terbaca.
 fn load_cfg() -> Cfg {
-    let mut c = Cfg { pip_size: (PIP_W, PIP_H), pip_font: 1.0, pip_pos: None, lyrics: false, peek: false, pomo: (25, 5, 15, 4) };
+    let mut c = Cfg { pip_size: (PIP_W, PIP_H), pip_font: 1.0, pip_pos: None, lyrics: false, peek: false, roman: false, pomo: (25, 5, 15, 4) };
     let Some(t) = cfg_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return c };
     let (mut x, mut y) = (None, None);
     if t.contains('=') {
@@ -2453,6 +2489,7 @@ fn load_cfg() -> Cfg {
                 "pip_y" => y = v.parse().ok(),
                 "lyrics" => c.lyrics = v == "1",
                 "peek" => c.peek = v == "1",
+                "roman" => c.roman = v == "1",
                 "pomo_work" => c.pomo.0 = num(25),
                 "pomo_break" => c.pomo.1 = num(5),
                 "pomo_long" => c.pomo.2 = num(15),
@@ -2514,6 +2551,7 @@ fn main() {
             None => cfg.lyrics || std::env::var("NOTCHY_EXPAND").is_ok_and(|v| v == "lyrics"),
         },
         peek: cfg.peek || std::env::var_os("NOTCHY_PEEK").is_some(),
+        roman: cfg.roman || std::env::var_os("NOTCHY_ROMAN").is_some(),
         last_use: Instant::now(),
         peek_delay: match std::env::var("NOTCHY_PEEK_DELAY").ok().and_then(|v| v.parse::<f32>().ok()) {
             Some(s) => Duration::from_secs_f32(s),
@@ -2591,4 +2629,7 @@ fn demo_state(s: &mut Shared) {
     s.tint = [150, 60, 100];
     s.accent = [255, 105, 140];
     s.battery = Some((82, false));
+    let rows = ["Waiting in a car", "사랑해 너를 영원히", "ありがとう きょう", "Hold me closer now", "안녕 하세요"];
+    s.lyrics = rows.iter().enumerate().map(|(i, t)| (i as i64 * 30_000, t.to_string())).collect();
+    s.roman = s.lyrics.iter().map(|l| roman::romanize(&l.1)).collect();
 }

@@ -33,6 +33,7 @@ impl Tracker {
             s.title.clear();
             s.artist.clear();
             s.lyrics.clear();
+            s.roman.clear();
             s.art = None;
         }
         self.last_key.clear();
@@ -52,6 +53,7 @@ impl Tracker {
             s.stamp = Some(Instant::now());
             if changed {
                 s.lyrics.clear();
+                s.roman.clear();
                 s.art = None;
                 self.art_tries = 0;
             }
@@ -73,6 +75,7 @@ impl Tracker {
                 let lyrics = fetch_lyrics(&artist, &title, end / 1000).unwrap_or_default();
                 let mut s = st.lock().unwrap();
                 if s.title == title && s.artist == artist {
+                    s.roman = lyrics.iter().map(|l| crate::roman::romanize(&l.1)).collect();
                     s.lyrics = lyrics;
                 }
             });

@@ -13,6 +13,8 @@ pub struct Shared {
     pub dur_ms: i64,
     pub stamp: Option<Instant>,
     pub lyrics: Vec<(i64, String)>,
+    /// romanisasi per baris lirik (sejajar dengan `lyrics`; kosong = tidak ada)
+    pub roman: Vec<String>,
     pub battery: Option<(u8, bool)>, // (persen, charging)
     pub volume: f32,
     pub activity: Option<(String, Instant)>,
