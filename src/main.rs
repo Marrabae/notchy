@@ -567,9 +567,6 @@ struct ListStyle {
     centered: bool,
 }
 
-/// Baris romanisasi: penanda awal string, dan skala font relatif ke baris lirik.
-const ROMAN_MARK: char = '\x01';
-const ROMAN_K: f32 = 0.78;
 
 /// Area klik baris lirik -> timestamp (ms).
 type LyricHits = Vec<(Rect, i64)>;
@@ -583,11 +580,7 @@ fn draw_lyric_list(ctx: &mut Ctx, snap: &Snap, st: &ListStyle, sc: &mut LyricScr
         let t = if i < 0 { "…" } else { snap.all.get(i as usize).map(|s| s.as_str()).unwrap_or("") };
         let t = if t.trim().is_empty() { "…" } else { t };
         let (f, px) = if active { (bold, st.cpx) } else { (reg, st.opx) };
-        let mut v = (*f.wrap(t, px * s, st.w * s)).clone();
-        if let Some(r) = (i >= 0).then(|| snap.roman.get(i as usize)).flatten().filter(|r| !r.is_empty()) {
-            v.extend(reg.wrap(r, px * ROMAN_K * s, st.w * s).iter().map(|l| format!("{ROMAN_MARK}{l}")));
-        }
-        std::rc::Rc::new(v)
+        f.wrap(t, px * s, st.w * s)
     };
     let bh = |n: usize, px: f32| n as f32 * px * 1.3;
 
@@ -615,14 +608,7 @@ fn draw_lyric_list(ctx: &mut Ctx, snap: &Snap, st: &ListStyle, sc: &mut LyricScr
             if y >= st.top - 1.0 && y + px * 1.15 <= st.bottom + 1.0 {
                 let f = if active { 1.0 } else { (1.0 - (y - anchor).abs() / (area * 0.9)).clamp(0.25, 1.0) };
                 let col = fade(c, f * a);
-                if let Some(rl) = l.strip_prefix(ROMAN_MARK) {
-                    let rc = fade([160, 160, 170, 255], f * a * 0.9);
-                    if st.centered {
-                        center(ctx, rl, st.x + st.w / 2.0, y, px * ROMAN_K, rc, st.w, false);
-                    } else {
-                        ctx.text(rl, st.x, y, px * ROMAN_K, rc, st.w);
-                    }
-                } else if st.centered {
+                if st.centered {
                     center(ctx, l, st.x + st.w / 2.0, y, px, col, st.w, active);
                 } else if active {
                     ctx.text_b(l, st.x, y, px, col, st.w);
@@ -694,8 +680,8 @@ struct Snap {
     dur: i64,
     has_lyrics: bool,
     all: Vec<String>,
-    /// romanisasi per baris; kosong bila toggle mati
-    roman: Vec<String>,
+    /// toggle romanisasi aktif (`all` sudah berisi teks latin untuk baris Hangul/kana)
+    roman: bool,
     has_roman: bool,
     times: Vec<i64>,
     idx: isize,
@@ -725,9 +711,17 @@ impl Snap {
             pos: s.pos_now(),
             dur: s.dur_ms,
             has_lyrics: !s.lyrics.is_empty(),
-            all: s.lyrics.iter().map(|l| l.1.clone()).collect(),
+            all: s
+                .lyrics
+                .iter()
+                .enumerate()
+                .map(|(i, l)| match s.roman.get(i) {
+                    Some(r) if roman_on && !r.is_empty() => r.clone(),
+                    _ => l.1.clone(),
+                })
+                .collect(),
             has_roman: s.roman.iter().any(|r| !r.is_empty()),
-            roman: if roman_on { s.roman.clone() } else { Vec::new() },
+            roman: roman_on,
             times: s.lyrics.iter().map(|l| l.0).collect(),
             idx: s.lyric_index().map(|i| i as isize).unwrap_or(-1),
             activity: s
@@ -2171,7 +2165,7 @@ fn draw_inline(ctx: &mut Ctx, snap: &Snap, x0: f32, w: f32, h: f32, a: f32, want
     icon_popout(ctx, lay::l_popout(x0, w), want_pip, a);
     if snap.has_roman {
         let (rx, ry, _, _) = lay::l_roman(x0, w);
-        let on = !snap.roman.is_empty();
+        let on = snap.roman;
         ctx.text_b("Aa", rx + 2.0, ry + 3.0, 12.0, fade(if on { ACCENT } else { GRAY }, a), 24.0);
     }
     let lx = x0 + lay::L_SPLIT + 18.0;
