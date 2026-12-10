@@ -399,19 +399,27 @@ struct Win {
 
 impl Win {
     fn new(el: &ActiveEventLoop, kind: WinKind, w: f32, h: f32, pos: impl FnOnce(f32, &ActiveEventLoop) -> PhysicalPosition<i32>) -> Self {
-        let s = el.primary_monitor().map(|m| m.scale_factor() as f32).unwrap_or(1.0);
+        let mut s = el.primary_monitor().map(|m| m.scale_factor() as f32).unwrap_or(1.0);
         let attrs = Window::default_attributes()
             .with_title("notchy")
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size(PhysicalSize::new((w * s) as u32, (h * s) as u32))
+            .with_inner_size(PhysicalSize::new((w * s).round().max(1.0) as u32, (h * s).round().max(1.0) as u32))
             .with_position(pos(s, el));
         let window = el.create_window(platform::window_attrs(attrs, kind)).expect("gagal bikin window");
+        let actual_s = window.scale_factor() as f32;
+        if (actual_s - s).abs() > 1e-4 {
+            s = actual_s;
+            let _ = window.request_inner_size(PhysicalSize::new(
+                (w * s).round().max(1.0) as u32,
+                (h * s).round().max(1.0) as u32,
+            ));
+        }
         let hwnd = platform::win_id(&window);
         platform::make_overlay(hwnd);
-        let pm = Pixmap::new((w * s) as u32, (h * s) as u32).unwrap();
+        let pm = Pixmap::new((w * s).round().max(1.0) as u32, (h * s).round().max(1.0) as u32).unwrap();
         Win { window, hwnd, pm, layer: None, s }
     }
 }
@@ -893,7 +901,8 @@ impl App {
     }
 
     fn x0(&self) -> f32 {
-        (WIN_W - self.w.cur) / 2.0
+        let win_w = self.notch.as_ref().map(|n| n.pm.width() as f32 / n.s).unwrap_or(WIN_W);
+        (win_w - self.w.cur) / 2.0
     }
 
     fn set_page(&mut self, p: Page) {
@@ -967,7 +976,7 @@ impl App {
         };
         layer.fill(tiny_skia::Color::TRANSPARENT);
         let (w, h) = (self.w.cur.max(40.0), self.h.cur.max(8.0));
-        let x0 = (WIN_W - w) / 2.0;
+        let x0 = (pw as f32 / win.s - w) / 2.0;
         let mut ctx = Ctx { pm: &mut layer, fonts: &self.fonts, bold: &self.bold, s: win.s };
         // fade konten: expanded muncul setelah notch cukup besar, konten collapsed muncul saat hampir kecil
         let a = smoothstep((h - 78.0) / 56.0);
@@ -1365,6 +1374,26 @@ impl App {
             }
         }
         platform::present(win.hwnd, &win.pm);
+        self.sync_notch_size();
+    }
+
+    /// Sesuaikan ukuran fisik window notch dengan ukuran aktif saat diam (dan WIN_W×WIN_H saat animasi)
+    /// agar area transparan di Sway/XWayland tidak memblokir input.
+    fn sync_notch_size(&mut self) {
+        let Some(win) = self.notch.as_ref() else { return };
+        let (tw, th) = if self.shape_moving {
+            (WIN_W, WIN_H)
+        } else {
+            (self.w.cur.ceil().max(40.0), self.h.cur.ceil().max(8.0))
+        };
+        let cur_w = win.pm.width() as f32 / win.s;
+        let cur_h = win.pm.height() as f32 / win.s;
+        if (cur_w - tw).abs() > 1.0 || (cur_h - th).abs() > 1.0 {
+            let _ = win.window.request_inner_size(PhysicalSize::new(
+                (tw * win.s).round().max(1.0) as u32,
+                (th * win.s).round().max(1.0) as u32,
+            ));
+        }
     }
 
     fn draw_pip(&mut self, snap: &Snap) {
@@ -2231,6 +2260,54 @@ impl ApplicationHandler for App {
                 }
                 if is_notch && matches!(self.page, Page::Shelf | Page::Clipboard | Page::Todo | Page::Status) {
                     self.last_sig = 0; // efek hover baris
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, mut inner_size_writer } => {
+                let new_s = scale_factor as f32;
+                if is_notch {
+                    if let Some(w) = self.notch.as_mut() {
+                        let log_w = w.pm.width() as f32 / w.s;
+                        let log_h = w.pm.height() as f32 / w.s;
+                        w.s = new_s;
+                        let nw = (log_w * new_s).round().max(1.0) as u32;
+                        let nh = (log_h * new_s).round().max(1.0) as u32;
+                        let _ = inner_size_writer.request_inner_size(PhysicalSize::new(nw, nh));
+                        if let Some(pm) = Pixmap::new(nw, nh) {
+                            w.pm = pm;
+                        }
+                        if let Some(m) = w.window.current_monitor().or_else(|| el.primary_monitor()) {
+                            let (mx, my, mw) = (m.position().x, m.position().y, m.size().width as i32);
+                            w.window.set_outer_position(PhysicalPosition::new(mx + (mw - nw as i32) / 2, my));
+                        }
+                        self.last_sig = 0;
+                        w.window.request_redraw();
+                    }
+                } else if is_pip {
+                    if let Some(w) = self.pip.as_mut() {
+                        w.s = new_s;
+                        let nw = (self.pip_size.0 * new_s).round().max(1.0) as u32;
+                        let nh = (self.pip_size.1 * new_s).round().max(1.0) as u32;
+                        let _ = inner_size_writer.request_inner_size(PhysicalSize::new(nw, nh));
+                        if let Some(pm) = Pixmap::new(nw, nh) {
+                            w.pm = pm;
+                        }
+                        w.window.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::Resized(size) if is_notch && size.width > 0 && size.height > 0 => {
+                if let Some(w) = self.notch.as_mut() {
+                    if w.pm.width() != size.width || w.pm.height() != size.height {
+                        if let Some(pm) = Pixmap::new(size.width, size.height) {
+                            w.pm = pm;
+                        }
+                        if let Some(m) = w.window.current_monitor().or_else(|| el.primary_monitor()) {
+                            let (mx, my, mw) = (m.position().x, m.position().y, m.size().width as i32);
+                            w.window.set_outer_position(PhysicalPosition::new(mx + (mw - size.width as i32) / 2, my));
+                        }
+                        self.last_sig = 0;
+                        w.window.request_redraw();
+                    }
                 }
             }
             WindowEvent::Resized(size) if is_pip && size.width > 0 && size.height > 0 => {
