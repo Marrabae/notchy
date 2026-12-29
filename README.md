@@ -12,6 +12,8 @@ Dynamic notch untuk Windows dan Linux (X11/XWayland), ditulis dengan Rust (winit
 - Todo list
 - Timer Pomodoro yang bisa diatur
 - Halaman System info (baterai, jaringan, volume, brightness, Bluetooth)
+- Icon system tray (Windows): keluar, dan unduh update kalau ada
+- Cek rilis terbaru di GitHub tiap notchy dijalankan; muncul notifikasi kalau ada versi baru
 
 ## Tampilan
 
@@ -47,6 +49,7 @@ Paket `.deb` lokal: `cargo build --release && cargo deb --no-build` (butuh `carg
 Target: sesi X11 atau Wayland lewat XWayland (butuh compositor untuk transparansi: GNOME, KDE, XFCE, Sway+XWayland, dll).
 Native Wayland (layer-shell) belum ada.
 Kalau notch tampil terlalu besar (RandR melaporkan DPI fisik tinggi tanpa `Xft.dpi`), set `NOTCHY_SCALE=1` untuk menimpa skala UI.
+Kalau notch tertutup panel atas (GNOME), set `NOTCHY_TOP_OFFSET=32` (piksel). Di Sway, kalau area transparan memblokir klik, set `NOTCHY_DYNAMIC_RESIZE=1`.
 
 ```sh
 cargo build --release
@@ -74,6 +77,10 @@ Config dan todo di `~/.config/notchy/`. Satu instance dijaga dengan flock di `$X
 
 Catatan: tanpa compositor, area transparan tampil hitam. Di window manager tanpa dukungan `_NET_WM_STATE_ABOVE`
 untuk tipe dock, notch bisa tertutup window lain.
+
+## Lisensi
+
+[MIT](LICENSE)
 
 ## Status
 

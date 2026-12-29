@@ -1,6 +1,6 @@
 # Rancangan offset panel Linux (Issue #5)
 
-Status: proposal desain, belum diimplementasikan.
+Status: proposal desain. Yang sudah ada baru env `NOTCHY_TOP_OFFSET` (piksel, default 0); nama `panel_offset` / `NOTCHY_PANEL_OFFSET` di bawah belum dipakai.
 
 ## Tujuan
 
