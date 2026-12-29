@@ -172,7 +172,7 @@ pub fn present(win: WinId, pm: &Pixmap) {
                     return;
                 };
                 let gc = x.conn.generate_id().unwrap_or(0);
-                if x.conn.create_gc(gc, win, &CreateGCAux::new()).is_err() {
+                if x.conn.create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0)).is_err() {
                     return;
                 }
                 c.insert(win, Win { gc, depth, back: 0, back_size: (0, 0), shape: None });
