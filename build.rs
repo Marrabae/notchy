@@ -5,6 +5,8 @@ fn main() {
         res.set_icon("assets/notchy.ico");
         res.set("FileDescription", "notchy - dynamic notch for Windows");
         res.set("ProductName", "notchy");
+        res.set("CompanyName", "Marrabae");
+        res.set("LegalCopyright", "Copyright (c) 2026 Marrabae. MIT License.");
         if let Err(e) = res.compile() {
             println!("cargo:warning=gagal embed icon: {e}");
         }
