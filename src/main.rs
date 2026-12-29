@@ -9,6 +9,7 @@ mod state;
 mod sys;
 mod timer;
 mod todo;
+mod update;
 
 use gfx::{Ctx, Fonts};
 use platform::{Settings, WinKind};
@@ -2464,7 +2465,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        if self.quit {
+        if self.quit || self.shared.lock().unwrap().quit {
             self.end_edit(true);
             if self.cfg_dirty.is_some() {
                 self.save_cfg();
@@ -2663,6 +2664,11 @@ fn main() {
     let bright_tx = platform::bright::spawn(shared.clone());
     platform::devices::spawn(shared.clone());
     platform::clip::spawn(shared.clone());
+    #[cfg(windows)]
+    platform::tray::spawn(shared.clone());
+    if demo.is_none() {
+        update::spawn(shared.clone());
+    }
     let font_paths = platform::fonts();
 
     let cfg = load_cfg();
@@ -2738,6 +2744,8 @@ fn main() {
         };
     }
     el.run_app(&mut app).unwrap();
+    #[cfg(windows)]
+    platform::tray::remove();
 }
 
 /// debug: NOTCHY_DEMO=1 mengisi state media palsu (artwork gradient, lagu sedang diputar) untuk screenshot;

@@ -40,6 +40,10 @@ pub struct Shared {
     pub net: Net,
     /// perangkat Bluetooth yang sedang tersambung
     pub devices: Vec<Device>,
+    /// tag rilis yang lebih baru dari versi ini (hasil cek saat startup)
+    pub update: Option<String>,
+    /// diminta keluar lewat menu tray
+    pub quit: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]

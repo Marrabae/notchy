@@ -8,6 +8,7 @@ pub mod devices;
 pub mod dragout;
 pub mod media;
 pub mod sys;
+pub mod tray;
 mod window;
 
 pub use window::{forget, make_overlay, present, set_activatable, wait_vsync, win_id, WinId};
