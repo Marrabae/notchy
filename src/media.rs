@@ -225,11 +225,15 @@ fn clean_meta(artist: &str, title: &str) -> (String, String) {
 fn parse_lrc(lrc: &str) -> Vec<(i64, String)> {
     let mut out = Vec::new();
     for line in lrc.lines() {
-        let Some(rest) = line.strip_prefix('[') else { continue };
-        let Some((tag, text)) = rest.split_once(']') else { continue };
-        let Some((m, s)) = tag.split_once(':') else { continue };
-        let (Ok(m), Ok(s)) = (m.parse::<f64>(), s.parse::<f64>()) else { continue };
-        out.push((((m * 60.0 + s) * 1000.0) as i64, text.trim().to_string()));
+        // satu baris bisa punya beberapa waktu: "[00:10.00][00:30.00]reff"
+        let (mut text, mut times) = (line, Vec::new());
+        while let Some((tag, after)) = text.strip_prefix('[').and_then(|r| r.split_once(']')) {
+            let Some((m, s)) = tag.split_once(':') else { break };
+            let (Ok(m), Ok(s)) = (m.parse::<f64>(), s.parse::<f64>()) else { break };
+            times.push(((m * 60.0 + s) * 1000.0) as i64);
+            text = after.trim();
+        }
+        out.extend(times.into_iter().map(|t| (t, text.to_string())));
     }
     out.sort_by_key(|l| l.0);
     out
@@ -312,6 +316,11 @@ mod tests {
         let want = [(1_000, "pertama"), (62_500, "kedua"), (120_000, "")].map(|(t, s)| (t, s.to_string()));
         assert_eq!(parse_lrc(lrc), want);
         assert!(parse_lrc("").is_empty());
+
+        // satu baris dipakai di beberapa waktu; kurung siku yang bukan waktu tetap bagian lirik
+        let lrc = "[00:10.00][00:30.00] [00:50.00]reff\n[00:20.00][Chorus] bait";
+        let want = [(10_000, "reff"), (20_000, "[Chorus] bait"), (30_000, "reff"), (50_000, "reff")].map(|(t, s)| (t, s.to_string()));
+        assert_eq!(parse_lrc(lrc), want);
     }
 
     #[test]

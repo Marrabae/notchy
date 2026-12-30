@@ -160,7 +160,9 @@ impl Shared {
             (true, Some(t)) => t.elapsed().as_millis() as i64,
             _ => 0,
         };
-        (self.pos_ms + extra).min(self.dur_ms.max(1))
+        let pos = self.pos_ms + extra;
+        // durasi 0 = tidak diketahui
+        if self.dur_ms > 0 { pos.min(self.dur_ms) } else { pos }
     }
 
     pub fn lyric_index(&self) -> Option<usize> {
@@ -220,6 +222,9 @@ mod tests {
         assert!((3_000..10_000).contains(&s.pos_now()));
         s.pos_ms = 59_500;
         assert_eq!(s.pos_now(), 60_000);
+        // durasi tidak diketahui: posisi tetap jalan supaya lirik tidak macet di awal
+        s.dur_ms = 0;
+        assert!(s.pos_now() >= 61_500);
     }
 
     #[test]
