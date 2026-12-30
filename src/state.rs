@@ -185,3 +185,65 @@ impl Shared {
         self.devices = list;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn dev(id: &str) -> Device {
+        Device { id: id.into(), name: format!("nama-{id}"), kind: DevKind::Other, battery: None }
+    }
+
+    fn message(s: &mut Shared) -> Option<String> {
+        s.activity.take().map(|a| a.0)
+    }
+
+    #[test]
+    fn device_kind_prefers_class_over_name() {
+        assert!(DevKind::guess("Galaxy Buds2", None) == DevKind::Audio);
+        assert!(DevKind::guess("MX Master 3", None) == DevKind::Input);
+        assert!(DevKind::guess("iPhone", None) == DevKind::Phone);
+        assert!(DevKind::guess("XYZ-1", None) == DevKind::Other);
+        assert!(DevKind::guess("Galaxy Buds2", Some(0x5A020C)) == DevKind::Phone);
+        assert!(DevKind::guess("XYZ-1", Some(0x240404)) == DevKind::Audio);
+        // class di luar 2/4/5 (di sini komputer): tebak dari nama
+        assert!(DevKind::guess("Keyboard", Some(0x000104)) == DevKind::Input);
+    }
+
+    #[test]
+    fn position_advances_only_while_playing_and_stops_at_duration() {
+        let mut s = Shared { pos_ms: 1_000, dur_ms: 60_000, ..Default::default() };
+        s.stamp = Instant::now().checked_sub(Duration::from_secs(2));
+        assert_eq!(s.pos_now(), 1_000);
+        s.playing = true;
+        assert!((3_000..10_000).contains(&s.pos_now()));
+        s.pos_ms = 59_500;
+        assert_eq!(s.pos_now(), 60_000);
+    }
+
+    #[test]
+    fn lyric_index_is_last_started_line() {
+        let mut s = Shared { dur_ms: 60_000, ..Default::default() };
+        assert_eq!(s.lyric_index(), None);
+        s.lyrics = vec![(1_000, "a".into()), (2_000, "b".into()), (3_000, "c".into())];
+        for (pos, want) in [(999, None), (1_000, Some(0)), (2_999, Some(1)), (50_000, Some(2))] {
+            s.pos_ms = pos;
+            assert_eq!(s.lyric_index(), want, "pos {pos}");
+        }
+    }
+
+    #[test]
+    fn device_changes_flash_except_on_first_scan() {
+        let mut s = Shared::default();
+        s.update_devices(vec![dev("a")], true);
+        assert_eq!(message(&mut s), None);
+        s.update_devices(vec![dev("a"), dev("b")], false);
+        assert_eq!(message(&mut s).as_deref(), Some("Connected · nama-b"));
+        s.update_devices(vec![dev("a"), dev("b")], false);
+        assert_eq!(message(&mut s), None);
+        s.update_devices(vec![dev("b")], false);
+        assert_eq!(message(&mut s).as_deref(), Some("Disconnected · nama-a"));
+        assert_eq!(s.devices.len(), 1);
+    }
+}

@@ -7,6 +7,10 @@ pub struct Todos {
 }
 
 fn path() -> Option<PathBuf> {
+    // test tidak boleh menyentuh todo asli milik user
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join(format!("notchy-todo-test-{}", std::process::id())).join("todos.txt"));
+    }
     crate::platform::data_dir().map(|d| d.join("todos.txt"))
 }
 
@@ -59,5 +63,35 @@ impl Todos {
             self.items.remove(i);
             self.save();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // satu test saja: semua operasi menulis ke file yang sama
+    #[test]
+    fn changes_are_ordered_and_survive_reload() {
+        let mut t = Todos::load();
+        assert!(t.items.is_empty());
+        t.add("  satu ");
+        t.add("dua\tkolom\nbaris");
+        t.add("   ");
+        t.add("사랑해");
+        assert_eq!(t.items.len(), 3);
+
+        t.toggle(0); // yang selesai turun ke bawah
+        t.toggle(99);
+        t.remove(99);
+        let want = [(false, "dua kolom baris"), (false, "satu"), (true, "사랑해")].map(|(d, s)| (d, s.to_string()));
+        assert_eq!(Todos::load().items, want);
+
+        t.remove(0);
+        assert_eq!(Todos::load().items, want[1..]);
+
+        std::fs::write(path().unwrap(), "rusak\nx\t\n \tok\n").unwrap();
+        assert_eq!(Todos::load().items, [(false, "ok".to_string())]);
+        std::fs::remove_dir_all(path().unwrap().parent().unwrap()).unwrap();
     }
 }

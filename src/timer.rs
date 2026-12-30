@@ -123,3 +123,64 @@ impl Pomo {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn long_break_comes_every_n_focus_sessions() {
+        let mut p = Pomo::new(25, 5, 15, 2);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            p.skip();
+            seen.push(p.label());
+        }
+        assert_eq!(seen, ["Break", "Focus", "Long break", "Focus"]);
+        assert_eq!(p.done, 2);
+        assert!(!p.running()); // skip saat berhenti tidak menyalakan timer
+    }
+
+    #[test]
+    fn tick_changes_phase_only_when_time_is_up() {
+        let mut p = Pomo::new(25, 5, 15, 4);
+        assert_eq!(p.tick(), None);
+        p.toggle();
+        assert_eq!(p.tick(), None);
+        p.end = Some(Instant::now());
+        assert_eq!(p.tick().as_deref(), Some("Break · 5 min"));
+        assert!(p.running() && p.left() > 4 * MIN && p.left() <= 5 * MIN);
+    }
+
+    #[test]
+    fn pause_keeps_remaining_time() {
+        let mut p = Pomo::new(25, 5, 15, 4);
+        p.end = Some(Instant::now() + 10 * MIN);
+        p.toggle();
+        assert!(!p.running() && p.active());
+        let left = p.left();
+        assert!(left > 9 * MIN && left <= 10 * MIN);
+        assert_eq!(p.left(), left);
+        assert!((0.59..0.65).contains(&p.progress()));
+        p.toggle();
+        assert!(p.running() && p.left() <= left && p.left() > 9 * MIN);
+        p.reset();
+        assert!(!p.active() && p.left() == 25 * MIN);
+    }
+
+    #[test]
+    fn adjust_stays_in_range() {
+        let mut p = Pomo::new(25, 5, 15, 4);
+        for field in 0..4 {
+            p.adjust(field, -1000);
+        }
+        assert_eq!((p.work, p.brk, p.long, p.every), (1, 1, 1, 1));
+        for field in 0..4 {
+            p.adjust(field, 1000);
+        }
+        assert_eq!((p.work, p.brk, p.long, p.every), (180, 60, 90, 12));
+        assert_eq!(p.left(), 180 * MIN); // belum dimulai: ikut panjang baru
+    }
+}

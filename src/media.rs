@@ -281,3 +281,47 @@ pub fn finish_art(data: &[u8]) -> Option<Art> {
     };
     Some((pm, tint, accent))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_meta_strips_uploader_noise() {
+        for (artist, title, want) in [
+            ("Perunggu Official", "Perunggu - Gemilang (Official Lyric Video)", ("Perunggu", "Gemilang")),
+            ("Rick AstleyVEVO", "Never Gonna Give You Up Official Video", ("Rick Astley", "Never Gonna Give You Up")),
+            ("M83 - Topic", "Midnight City", ("M83", "Midnight City")),
+            ("", "M83 - Midnight City | Album", ("M83", "Midnight City")),
+            ("A", "Lagu feat. B", ("A", "Lagu")),
+            // " - " bagian dari judul, bukan nama artist
+            ("Perunggu", "Satu - Dua", ("Perunggu", "Satu - Dua")),
+            // judul yang seluruhnya kata sampah tidak dikosongkan
+            ("A", "Lyrics", ("A", "Lyrics")),
+            // panjang byte berubah saat lowercase: jangan panic
+            ("A", "İ Lyrics", ("A", "İ Lyrics")),
+        ] {
+            let (a, t) = clean_meta(artist, title);
+            assert_eq!((a.as_str(), t.as_str()), want, "{artist} / {title}");
+        }
+    }
+
+    #[test]
+    fn parse_lrc_sorts_and_skips_invalid_lines() {
+        let lrc = "[ar:M83]\n[01:02.50] kedua\ntanpa waktu\n[00:01.00]pertama\n[00:rusak]x\n[00:05\n[02:00.00]";
+        let want = [(1_000, "pertama"), (62_500, "kedua"), (120_000, "")].map(|(t, s)| (t, s.to_string()));
+        assert_eq!(parse_lrc(lrc), want);
+        assert!(parse_lrc("").is_empty());
+    }
+
+    #[test]
+    fn art_colors_from_pixels() {
+        let solid = |px: [u8; 4]| px.repeat((ART * ART) as usize);
+        let (_, tint, accent) = finish_art(&solid([200, 0, 0, 255])).unwrap();
+        assert_eq!((tint, accent), ([150, 0, 0], [235, 0, 0]));
+        // abu-abu: aksen netral; hitam total: tidak membagi nol
+        assert_eq!(finish_art(&solid([90, 90, 90, 255])).unwrap().2, [235, 235, 240]);
+        assert_eq!(finish_art(&solid([0, 0, 0, 255])).unwrap().1, [0, 0, 0]);
+        assert!(finish_art(&[0; 16]).is_none());
+    }
+}
