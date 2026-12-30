@@ -49,7 +49,9 @@ Paket `.deb` lokal: `cargo build --release && cargo deb --no-build` (butuh `carg
 Target: sesi X11 atau Wayland lewat XWayland (butuh compositor untuk transparansi: GNOME, KDE, XFCE, Sway+XWayland, dll).
 Native Wayland (layer-shell) belum ada.
 Kalau notch tampil terlalu besar (RandR melaporkan DPI fisik tinggi tanpa `Xft.dpi`), set `NOTCHY_SCALE=1` untuk menimpa skala UI.
-Kalau notch tertutup panel atas (GNOME), set `NOTCHY_TOP_OFFSET=32` (piksel). Di Sway, kalau area transparan memblokir klik, set `NOTCHY_DYNAMIC_RESIZE=1`.
+Kalau notch tertutup panel atas (GNOME), tutup notchy lalu isi `panel_offset=32` di `~/.config/notchy/pip.cfg` (buat filenya kalau belum ada).
+Satuannya piksel layar, tidak ikut skala UI; tinggi panel bisa berbeda, sesuaikan angkanya. `NOTCHY_TOP_OFFSET=32` menimpa nilai config, berguna untuk mencoba.
+Di Sway, kalau area transparan memblokir klik, set `NOTCHY_DYNAMIC_RESIZE=1`.
 
 ```sh
 cargo build --release

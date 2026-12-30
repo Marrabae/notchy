@@ -1,6 +1,9 @@
 # Rancangan offset panel Linux (Issue #5)
 
-Status: proposal desain. Yang sudah ada baru env `NOTCHY_TOP_OFFSET` (piksel, default 0); nama `panel_offset` / `NOTCHY_PANEL_OFFSET` di bawah belum dipakai.
+Status: sebagian sudah jadi.
+
+- Sudah: `panel_offset` di `pip.cfg`, override env, clamp `0..=4096`, dan satu rumus posisi (`notch_pos`) untuk startup, resize, dan DPI. Env-nya tetap memakai nama yang sudah dirilis, `NOTCHY_TOP_OFFSET`, bukan `NOTCHY_PANEL_OFFSET`.
+- Belum: resize + reposition dalam satu `ConfigureWindow` (hanya berpengaruh dengan `NOTCHY_DYNAMIC_RESIZE=1`; default-nya ukuran window tetap), deteksi otomatis tinggi panel, dan backend layer-shell.
 
 ## Tujuan
 

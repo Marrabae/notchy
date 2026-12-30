@@ -404,8 +404,14 @@ fn ui_scale(raw: f32) -> f32 {
     std::env::var("NOTCHY_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(raw)
 }
 
-fn top_offset() -> i32 {
-    std::env::var("NOTCHY_TOP_OFFSET").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0)
+/// Jarak notch dari tepi atas monitor (piksel fisik, tidak ikut skala UI): env menimpa `panel_offset` di config.
+fn top_offset(env: Option<&str>, cfg: i32) -> i32 {
+    env.and_then(|v| v.trim().parse().ok()).unwrap_or(cfg).clamp(0, 4096)
+}
+
+/// Posisi notch: tengah atas monitor (x, y, lebar), turun sejauh `offset`.
+fn notch_pos((mx, my, mw): (i32, i32, i32), win_w: i32, offset: i32) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(mx + (mw - win_w) / 2, my + offset)
 }
 
 impl Win {
@@ -840,6 +846,9 @@ struct App {
     pip_size: (f32, f32),
     pip_font: f32,
     pip_pos: Option<(i32, i32)>,
+    /// nilai dari config, disimpan apa adanya (tidak tertimpa env)
+    panel_offset: i32,
+    top_offset: i32,
     cfg_dirty: Option<Instant>,
     /// debug: NOTCHY_EXPAND=1|lyrics paksa expanded (untuk screenshot)
     force_expand: bool,
@@ -1412,7 +1421,7 @@ impl App {
         w.pm = Pixmap::new(nw, nh)?;
         if let Some(m) = el.primary_monitor().or_else(|| w.window.current_monitor()) {
             let (mx, my, mw) = (m.position().x, m.position().y, m.size().width as i32);
-            w.window.set_outer_position(PhysicalPosition::new(mx + (mw - nw as i32) / 2, my + top_offset()));
+            w.window.set_outer_position(notch_pos((mx, my, mw), nw as i32, self.top_offset));
         }
         self.last_sig = 0;
         w.window.request_redraw();
@@ -1916,6 +1925,7 @@ impl App {
         if let Some((x, y)) = self.pip_pos {
             out += &format!("pip_x={x}\npip_y={y}\n");
         }
+        out += &format!("panel_offset={}\n", self.panel_offset);
         out += &format!("lyrics={}\npeek={}\nroman={}\n", self.lyrics_inline as u8, self.peek as u8, self.roman as u8);
         let p_ = &self.pomo;
         out += &format!("pomo_work={}\npomo_break={}\npomo_long={}\npomo_every={}\n", p_.work, p_.brk, p_.long, p_.every);
@@ -2309,7 +2319,7 @@ impl ApplicationHandler for App {
                 .primary_monitor()
                 .map(|m| (m.position().x, m.position().y, m.size().width as i32))
                 .unwrap_or((0, 0, 1920));
-            PhysicalPosition::new(mx + (mw - (win_w * s) as i32) / 2, my + top_offset())
+            notch_pos((mx, my, mw), (win_w * s) as i32, self.top_offset)
         });
         // tanpa window notch tidak ada yang bisa dijalankan; pesannya masuk log lewat panic hook
         self.notch = Some(win.unwrap_or_else(|e| panic!("{e}")));
@@ -2374,7 +2384,7 @@ impl ApplicationHandler for App {
                         }
                         if let Some(m) = el.primary_monitor().or_else(|| w.window.current_monitor()) {
                             let (mx, my, mw) = (m.position().x, m.position().y, m.size().width as i32);
-                            w.window.set_outer_position(PhysicalPosition::new(mx + (mw - size.width as i32) / 2, my + top_offset()));
+                            w.window.set_outer_position(notch_pos((mx, my, mw), size.width as i32, self.top_offset));
                         }
                         self.last_sig = 0;
                         w.window.request_redraw();
@@ -2613,6 +2623,7 @@ struct Cfg {
     pip_size: (f32, f32),
     pip_font: f32,
     pip_pos: Option<(i32, i32)>,
+    panel_offset: i32,
     lyrics: bool,
     peek: bool,
     roman: bool,
@@ -2620,9 +2631,8 @@ struct Cfg {
 }
 
 /// Format baris `key=value`. Format lama "w h font x y" tetap terbaca.
-fn load_cfg() -> Cfg {
-    let mut c = Cfg { pip_size: (PIP_W, PIP_H), pip_font: 1.0, pip_pos: None, lyrics: false, peek: false, roman: false, pomo: (25, 5, 15, 4) };
-    let Some(t) = cfg_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return c };
+fn parse_cfg(t: &str) -> Cfg {
+    let mut c = Cfg { pip_size: (PIP_W, PIP_H), pip_font: 1.0, pip_pos: None, panel_offset: 0, lyrics: false, peek: false, roman: false, pomo: (25, 5, 15, 4) };
     let (mut x, mut y) = (None, None);
     if t.contains('=') {
         for line in t.lines() {
@@ -2635,6 +2645,7 @@ fn load_cfg() -> Cfg {
                 "pip_font" => c.pip_font = v.parse().unwrap_or(1.0),
                 "pip_x" => x = v.parse().ok(),
                 "pip_y" => y = v.parse().ok(),
+                "panel_offset" => c.panel_offset = v.parse().unwrap_or(0),
                 "lyrics" => c.lyrics = v == "1",
                 "peek" => c.peek = v == "1",
                 "roman" => c.roman = v == "1",
@@ -2692,7 +2703,7 @@ fn main() {
         .or_else(|| Fonts::load(&font_paths.regular, &font_paths.fallback))
         .expect("font regular baru saja berhasil dimuat");
 
-    let cfg = load_cfg();
+    let cfg = parse_cfg(&cfg_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default());
     let el = platform::event_loop();
     let mut app = App {
         shared,
@@ -2736,6 +2747,8 @@ fn main() {
         pip_size: cfg.pip_size,
         pip_font: cfg.pip_font,
         pip_pos: cfg.pip_pos,
+        panel_offset: cfg.panel_offset,
+        top_offset: top_offset(std::env::var("NOTCHY_TOP_OFFSET").ok().as_deref(), cfg.panel_offset),
         cfg_dirty: None,
         force_expand: std::env::var_os("NOTCHY_EXPAND").is_some(),
         next_frame: Instant::now(),
@@ -2803,5 +2816,37 @@ mod pill_tests {
         assert_eq!(super::pill_width(0.0, 960.0), 260.0);
         assert_eq!(super::pill_width(200.0, 960.0), 292.0);
         assert_eq!(super::pill_width(2000.0, 960.0), 960.0);
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::*;
+
+    #[test]
+    fn config_reads_panel_offset() {
+        assert_eq!(parse_cfg("").panel_offset, 0);
+        assert_eq!(parse_cfg("pip_w=400\npanel_offset=32\nlyrics=1\n").panel_offset, 32);
+        assert_eq!(parse_cfg("panel_offset=rusak\n").panel_offset, 0);
+        // format lama tanpa key
+        let old = parse_cfg("400 200 1.5 10 20");
+        assert_eq!((old.pip_size, old.pip_pos, old.panel_offset), ((400.0, 200.0), Some((10, 20)), 0));
+    }
+
+    #[test]
+    fn env_overrides_config_and_is_clamped() {
+        assert_eq!(top_offset(None, 0), 0);
+        assert_eq!(top_offset(None, 32), 32);
+        assert_eq!(top_offset(Some("40"), 32), 40);
+        assert_eq!(top_offset(Some("0"), 32), 0);
+        assert_eq!(top_offset(Some("rusak"), 32), 32);
+        assert_eq!(top_offset(Some("-5"), 32), 0);
+        assert_eq!(top_offset(None, 99_999), 4096);
+    }
+
+    #[test]
+    fn notch_is_centered_below_offset_on_its_monitor() {
+        assert_eq!(notch_pos((0, 0, 1920), 960, 0), PhysicalPosition::new(480, 0));
+        assert_eq!(notch_pos((1920, 200, 2560), 600, 32), PhysicalPosition::new(2900, 232));
     }
 }
