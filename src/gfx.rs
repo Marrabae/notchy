@@ -47,14 +47,16 @@ fn scale(f: &FontRef, px: f32) -> PxScale {
 }
 
 impl Fonts {
-    /// `main` = font utama (wajib ada), `fallback` = cadangan untuk glyph yang tidak ada (CJK, dll).
-    pub fn load(main: &(String, u32), fallback: &[(String, u32)]) -> Self {
-        let slots: Vec<Slot> = std::iter::once(main)
+    /// `main` = font utama, `fallback` = cadangan untuk glyph yang tidak ada (CJK, dll).
+    /// Kalau `main` hilang/rusak, cadangan pertama yang bisa dimuat jadi font utama; None kalau tidak ada sama sekali.
+    pub fn load(main: &(String, u32), fallback: &[(String, u32)]) -> Option<Self> {
+        let mut slots: Vec<Slot> = std::iter::once(main)
             .chain(fallback)
             .map(|(path, index)| Slot { path: path.clone(), index: *index, font: OnceLock::new() })
             .collect();
-        slots[0].get().unwrap_or_else(|| panic!("font utama tidak ada/rusak: {}", main.0));
-        Self { slots, glyphs: RefCell::default(), wraps: RefCell::default() }
+        let first = slots.iter().position(|s| s.get().is_some())?;
+        slots.drain(..first);
+        Some(Self { slots, glyphs: RefCell::default(), wraps: RefCell::default() })
     }
 
     fn pick(&self, c: char) -> &FontRef<'static> {
@@ -485,4 +487,18 @@ pub fn fill_rrect_from(dst: &mut Pixmap, src: &Pixmap, s: f32, x: f32, y: f32, w
     p.shader = Pattern::new(src.as_ref(), SpreadMode::Pad, FilterQuality::Nearest, 1.0, Transform::identity());
     p.anti_alias = true;
     dst.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fonts;
+
+    #[test]
+    fn missing_main_font_falls_back() {
+        let ok = crate::platform::fonts().regular;
+        let missing = ("tidak-ada.ttf".to_string(), 0);
+        let f = Fonts::load(&missing, &[missing.clone(), ok]).unwrap();
+        assert_eq!(f.pick_idx('\u{10FFFF}').0, 0); // slot 0 harus font yang bisa dimuat
+        assert!(Fonts::load(&missing, &[]).is_none());
+    }
 }

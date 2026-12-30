@@ -21,16 +21,6 @@ use windows::{
 /// Jumlah poll gagal beruntun (x500 ms) sebelum tampilan dikosongkan.
 const CLEAR_AFTER: u32 = 6;
 
-/// Build release tidak punya konsol, jadi catat ke %TEMP%\notchy.log.
-fn log(msg: &str) {
-    use std::io::Write;
-    let path = std::env::temp_dir().join("notchy.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let t = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
-        let _ = writeln!(f, "{t} SMTC: {msg}");
-    }
-}
-
 /// Thread polling SMTC + terima perintah kontrol.
 pub fn spawn(state: State, rx: Receiver<Cmd>) {
     thread::spawn(move || {
@@ -51,7 +41,7 @@ pub fn spawn(state: State, rx: Receiver<Cmd>) {
                 Some(e) => {
                     fails = fails.saturating_add(1);
                     if fails == CLEAR_AFTER {
-                        log(&e);
+                        crate::log::write(&format!("SMTC: {e}"));
                         tracker.clear(&state);
                     }
                     // ~1x per menit selama gagal, kalau-kalau layanan SMTC restart

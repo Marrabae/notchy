@@ -2,6 +2,7 @@
 
 mod clip;
 mod gfx;
+mod log;
 mod media;
 mod platform;
 mod roman;
@@ -408,7 +409,7 @@ fn top_offset() -> i32 {
 }
 
 impl Win {
-    fn new(el: &ActiveEventLoop, kind: WinKind, w: f32, h: f32, pos: impl FnOnce(f32, &ActiveEventLoop) -> PhysicalPosition<i32>) -> Self {
+    fn new(el: &ActiveEventLoop, kind: WinKind, w: f32, h: f32, pos: impl FnOnce(f32, &ActiveEventLoop) -> PhysicalPosition<i32>) -> Result<Self, String> {
         let mut s = ui_scale(el.primary_monitor().map(|m| m.scale_factor() as f32).unwrap_or(1.0));
         let attrs = Window::default_attributes()
             .with_title("notchy")
@@ -418,7 +419,7 @@ impl Win {
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size(PhysicalSize::new((w * s).round().max(1.0) as u32, (h * s).round().max(1.0) as u32))
             .with_position(pos(s, el));
-        let window = el.create_window(platform::window_attrs(attrs, kind)).expect("gagal bikin window");
+        let window = el.create_window(platform::window_attrs(attrs, kind)).map_err(|e| format!("gagal bikin window: {e}"))?;
         let actual_s = ui_scale(window.scale_factor() as f32);
         if (actual_s - s).abs() > 1e-4 {
             s = actual_s;
@@ -427,10 +428,11 @@ impl Win {
                 (h * s).round().max(1.0) as u32,
             ));
         }
+        let pm = Pixmap::new((w * s).round().max(1.0) as u32, (h * s).round().max(1.0) as u32)
+            .ok_or_else(|| format!("ukuran window tidak valid: {w}x{h} skala {s}"))?;
         let hwnd = platform::win_id(&window);
         platform::make_overlay(hwnd);
-        let pm = Pixmap::new((w * s).round().max(1.0) as u32, (h * s).round().max(1.0) as u32).unwrap();
-        Win { window, hwnd, pm, layer: None, s }
+        Ok(Win { window, hwnd, pm, layer: None, s })
     }
 }
 
@@ -1514,7 +1516,7 @@ impl App {
                     x >= p.x && y >= p.y && x < p.x + z.width as i32 - 40 && y < p.y + z.height as i32 - 40
                 })
             });
-            self.pip = Some(Win::new(el, WinKind::Pip, pw, ph, |s, el| {
+            let win = Win::new(el, WinKind::Pip, pw, ph, |s, el| {
                 if let Some((x, y)) = saved {
                     return PhysicalPosition::new(x, y);
                 }
@@ -1523,7 +1525,16 @@ impl App {
                     .map(|m| (m.position().x, m.position().y, m.size().width as i32))
                     .unwrap_or((0, 0, 1920));
                 PhysicalPosition::new(mx + (mw - (pw * s) as i32) / 2, my + (260.0 * s) as i32)
-            }));
+            });
+            match win {
+                Ok(w) => self.pip = Some(w),
+                Err(e) => {
+                    log::write(&format!("PiP: {e}"));
+                    self.want_pip = false;
+                    self.shared.lock().unwrap().flash("Gagal membuka jendela lirik".into());
+                    return;
+                }
+            }
             if let Some(p) = &self.pip {
                 p.window.set_resizable(true);
                 p.window.set_min_inner_size(Some(LogicalSize::new(220.0, 80.0)));
@@ -1887,7 +1898,10 @@ impl App {
             _ => {
                 if let (Some(t), Some(b)) = (&ev.text, self.editing.as_mut()) {
                     b.extend(t.chars().filter(|c| !c.is_control()));
-                    b.truncate(300);
+                    // String::truncate panic kalau memotong di tengah karakter non-ASCII
+                    while b.len() > 300 {
+                        b.pop();
+                    }
                 }
             }
         }
@@ -2297,7 +2311,8 @@ impl ApplicationHandler for App {
                 .unwrap_or((0, 0, 1920));
             PhysicalPosition::new(mx + (mw - (win_w * s) as i32) / 2, my + top_offset())
         });
-        self.notch = Some(win);
+        // tanpa window notch tidak ada yang bisa dijalankan; pesannya masuk log lewat panic hook
+        self.notch = Some(win.unwrap_or_else(|e| panic!("{e}")));
         self.w.cur = 150.0;
         self.h.cur = 32.0;
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)));
@@ -2643,12 +2658,13 @@ fn load_cfg() -> Cfg {
     if let (Some(x), Some(y)) = (x, y) {
         c.pip_pos = Some((x, y));
     }
-    c.pip_size = (c.pip_size.0.max(220.0), c.pip_size.1.max(80.0));
+    c.pip_size = (c.pip_size.0.max(220.0).min(4096.0), c.pip_size.1.max(80.0).min(4096.0));
     c.pip_font = c.pip_font.clamp(0.6, 3.0);
     c
 }
 
 fn main() {
+    log::catch_panics();
     // satu instance saja (startup + buka manual tidak dobel)
     let Some(_guard) = platform::single_instance() else { return };
     let shared: State = Arc::new(Mutex::new(Shared::default()));
@@ -2670,6 +2686,11 @@ fn main() {
         update::spawn(shared.clone());
     }
     let font_paths = platform::fonts();
+    let fonts = Fonts::load(&font_paths.regular, &font_paths.fallback)
+        .unwrap_or_else(|| panic!("tidak ada font yang bisa dipakai, dicari: {}", font_paths.regular.0));
+    let bold = Fonts::load(&font_paths.bold, &font_paths.fallback)
+        .or_else(|| Fonts::load(&font_paths.regular, &font_paths.fallback))
+        .expect("font regular baru saja berhasil dimuat");
 
     let cfg = load_cfg();
     let el = platform::event_loop();
@@ -2678,8 +2699,8 @@ fn main() {
         tx,
         sys_tx,
         bright_tx,
-        fonts: Fonts::load(&font_paths.regular, &font_paths.fallback),
-        bold: Fonts::load(&font_paths.bold, &font_paths.fallback),
+        fonts,
+        bold,
         notch: None,
         pip: None,
         page: Page::Media,
@@ -2691,15 +2712,16 @@ fn main() {
         peek: cfg.peek || std::env::var_os("NOTCHY_PEEK").is_some(),
         roman: cfg.roman || std::env::var_os("NOTCHY_ROMAN").is_some(),
         last_use: Instant::now(),
-        peek_delay: match std::env::var("NOTCHY_PEEK_DELAY").ok().and_then(|v| v.parse::<f32>().ok()) {
-            Some(s) => Duration::from_secs_f32(s),
+        peek_delay: match std::env::var("NOTCHY_PEEK_DELAY").ok().and_then(|v| Duration::try_from_secs_f32(v.parse().ok()?).ok()) {
+            Some(d) => d,
             None if std::env::var_os("NOTCHY_PEEK").is_some() => Duration::ZERO,
             None => Duration::from_secs(30),
         },
         want_pip: false,
         hover: false,
         file_hover: demo.as_deref() == Some("drop"),
-        left_at: Instant::now() - Duration::from_secs(10),
+        // checked: di Windows Instant dihitung dari boot, uptime bisa belum 10 detik saat autostart
+        left_at: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now),
         cursor: (0.0, 0.0),
         w: Spring::default(),
         h: Spring::default(),

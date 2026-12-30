@@ -73,10 +73,14 @@ Build butuh compiler C (untuk `ring`, TLS lirik). Runtime butuh library X11 yang
 | Font | `fc-match`, cadangan DejaVu/Liberation/Noto | `fontconfig`, `fonts-dejavu-core` |
 | Buka file / pengaturan | `xdg-open`, `gnome-control-center` / `systemsettings` | - |
 
-Config dan todo di `~/.config/notchy/`. Satu instance dijaga dengan flock di `$XDG_RUNTIME_DIR`.
+Config, todo, dan log di `~/.config/notchy/`. Satu instance dijaga dengan flock di `$XDG_RUNTIME_DIR`.
 
 Catatan: tanpa compositor, area transparan tampil hitam. Di window manager tanpa dukungan `_NET_WM_STATE_ABOVE`
 untuk tipe dock, notch bisa tertutup window lain.
+
+## Log crash
+
+Kalau notchy tertutup sendiri, cek `notchy.log` di `%APPDATA%\notchy\` (Windows) atau `~/.config/notchy/` (Linux), lalu lampirkan isinya di issue.
 
 ## Lisensi
 
